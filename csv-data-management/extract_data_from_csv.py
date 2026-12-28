@@ -282,7 +282,10 @@ def sanitize_for_csv(value):
 
 
 def sanitize_dataframe(df):
-    df = df.applymap(sanitize_for_csv)
+    if hasattr(df, "map"):
+        df = df.map(sanitize_for_csv)
+    else:
+        df = df.applymap(sanitize_for_csv)
 
     # Prevent pandas type coercion
     return df.astype(str)
@@ -312,7 +315,8 @@ def convert_json_to_csv_file(config, params):
             meta = _check_if_present(params.get("meta"))
             df = pd.json_normalize(params.get('json_data'), record_path=rp, meta=meta)
             df = sanitize_dataframe(df)
-            result = _df_to_csv(df, params.get('csvFileName'))
+            create_zip = params.get('create_zip', True)
+            result = _df_to_csv(df, params.get('csvFileName'), create_zip=create_zip)
             return {"fileDetails": result}
         else:
             file_iri = handle_params(params, params.get('value'))
@@ -322,7 +326,8 @@ def convert_json_to_csv_file(config, params):
             if file_path.lower().endswith('.csv'):
                 df = read_csv_safely(file_path)
                 df = sanitize_dataframe(df)
-                result = _df_to_csv(df, params.get('csvFileName'))
+                create_zip = params.get('create_zip', True)
+                result = _df_to_csv(df, params.get('csvFileName'), create_zip=create_zip)
                 return {"fileDetails": result}
 
             fileDetails = _json_to_csv(params, file_path)
@@ -577,25 +582,30 @@ def _ds_filter(params, df):
     return df
 
 
-def _df_to_csv(df, filename=None):
+def _df_to_csv(df, filename=None, create_zip=True):
     filepath = None
     try:
         id = str(uuid4().fields[-1])
         file_name = filename + ".csv" if filename else "dataset-{}.csv".format(id)
         compression = dict(method='zip', archive_name=file_name)
+        tmp_dir = tempfile.gettempdir() if 'tempfile' in globals() else '/tmp'
+        base_stem = file_name.split(".")[0]
 
         if isinstance(df, pd.DataFrame):
             # sanitize
             df = sanitize_dataframe(df)
             # CRITICAL: prevent Excel evaluation
             df = df.astype(str)
-            df.to_csv('/tmp/{}'.format(file_name.split(".")[0]) + '.zip', encoding='utf-8', header='true',
-                      compression=compression, index=False)
-            filepath = '/tmp/{}'.format(file_name.split(".")[0]) + '.zip'
+            if create_zip:
+                filepath = join(tmp_dir, f'{base_stem}.zip')
+                df.to_csv(filepath, encoding='utf-8', header='true',
+                          compression=compression, index=False)
+            else:
+                filepath = join(tmp_dir, f'{base_stem}.csv')
+                df.to_csv(filepath, encoding='utf-8', header='true', index=False)
 
         else:
-            #df.write_csv('/tmp/{}'.format(file_name.split(".")[0]) + '.csv', has_header=True)
-            filepath = '/tmp/{}'.format(file_name.split(".")[0]) + '.csv'
+            filepath = join(tmp_dir, f'{base_stem}.csv')
             df.write_csv(filepath)
 
         ch_res = create_cyops_attachment(filename=filepath, name=file_name,
